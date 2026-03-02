@@ -1,0 +1,139 @@
+version: '3.8'
+
+x-airflow-common:
+  &airflow-common
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: retail-analytics-airflow:latest
+  env_file:
+    - .env
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./etls:/opt/airflow/etls
+    - ./analysis:/opt/airflow/analysis
+    - ./data:/opt/airflow/data
+    - ./models:/opt/airflow/models
+    - ./config:/opt/airflow/config
+    - ./scripts:/opt/airflow/scripts
+    - ./logs:/opt/airflow/logs
+    - ./requirements.txt:/opt/airflow/requirements.txt
+  depends_on:
+    - postgres
+    - redis
+
+services:
+  # PostgreSQL数据库
+  postgres:
+    image: postgres:13
+    container_name: retail-analytics-postgres
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: retail_analytics
+      POSTGRES_PORT: 5432
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis（Celery消息队列）
+  redis:
+    image: redis:7-alpine
+    container_name: retail-analytics-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Airflow初始化
+  airflow-init:
+    <<: *airflow-common
+    container_name: retail-analytics-airflow-init
+    command: >
+      bash -c "
+        airflow db init &&
+        airflow db upgrade &&
+        airflow users create \\
+          --username admin \\
+          --firstname Admin \\
+          --lastname User \\
+          --role Admin \\
+          --email admin@retail-analytics.com \\
+          --password admin
+      "
+    restart: "no"
+
+  # Airflow Web服务器
+  airflow-webserver:
+    <<: *airflow-common
+    container_name: retail-analytics-webserver
+    command: webserver
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    restart: always
+
+  # Airflow调度器
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: retail-analytics-scheduler
+    command: scheduler
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8974/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    restart: always
+
+  # Airflow Worker（Celery）
+  airflow-worker:
+    <<: *airflow-common
+    container_name: retail-analytics-worker
+    command: celery worker
+    healthcheck:
+      test: ["CMD", "celery", "-A", "airflow.providers.celery.executors.celery_executor.app", "inspect", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    restart: always
+
+  # Streamlit应用
+  streamlit:
+    image: retail-analytics-airflow:latest
+    container_name: retail-analytics-streamlit
+    command: >
+      bash -c "
+        export PYTHONPATH=/opt/airflow &&
+        cd /opt/airflow &&
+        streamlit run streamlit_app.py
+          --server.port=8501
+          --server.address=0.0.0.0
+          --server.headless=true
+          --logger.level=info
+      "
+    ports:
+      - "8501:8501"
+    volumes:
+      - .:/opt/airflow
+    restart: always
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  postgres_data:

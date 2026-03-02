@@ -1,0 +1,47 @@
+# ECS/Fargate Airflow 镜像
+FROM apache/airflow:2.8.0-python3.10
+
+# 安装系统依赖（作为 root）
+USER root
+RUN apt-get update && \
+    apt-get install -y \
+    build-essential \
+    curl \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+
+# 创建日志目录
+RUN mkdir -p /opt/airflow/logs/scheduler \
+    /opt/airflow/logs/webserver \
+    /opt/airflow/logs/worker
+
+# 切换到 airflow 用户来安装 Python 依赖
+USER 50000
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
+
+# 设置工作目录
+WORKDIR /opt/airflow
+
+# 复制项目文件（需要 root 权限）
+USER root
+COPY . /opt/airflow/
+
+# 修复文件权限，确保 airflow 用户可以写入
+RUN chown -R 50000:50000 /opt/airflow/data /opt/airflow/logs /opt/airflow/models /opt/airflow/dags /opt/airflow/etls /opt/airflow/analysis /opt/airflow/scripts /opt/airflow/utils /opt/airflow/models
+
+# 设置环境变量
+ENV AIRFLOW__CORE__DAGS_FOLDER=/opt/airflow/dags
+ENV AIRFLOW__CORE__PLUGINS_FOLDER=/opt/airflow/plugins
+ENV AIRFLOW__CORE__EXECUTOR=CeleryExecutor
+ENV AIRFLOW__CORE__LOAD_EXAMPLES=False
+ENV PYTHONPATH=/opt/airflow
+
+# 暴露端口
+EXPOSE 8080 8793
+
+# 切换回 airflow 用户
+USER 50000
+
+# 默认命令（会被 ECS 覆盖）
+CMD ["webserver"]

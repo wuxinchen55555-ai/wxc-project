@@ -1,0 +1,51 @@
+{
+  "family": "airflow-db-init",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "256",
+  "memory": "512",
+  "executionRoleArn": "arn:aws:iam::{{AWS_ACCOUNT_ID}}:role/ecsTaskExecutionRole",
+  "taskRoleArn": "arn:aws:iam::{{AWS_ACCOUNT_ID}}:role/airflowTaskRole",
+  "containerDefinitions": [
+    {
+      "name": "db-init",
+      "image": "{{ECR_REPO}}:latest",
+      "essential": false,
+      "command": [
+        "sh",
+        "-c",
+        "PGPASSWORD='{{RDS_PASSWORD}}' psql -h {{RDS_ENDPOINT}} -U {{RDS_USER}} -d postgres -c 'CREATE DATABASE {{RDS_DB_NAME}};' && echo 'Database created successfully' || echo 'Database may already exist or error occurred'"
+      ],
+      "environment": [
+        {
+          "name": "RDS_ENDPOINT",
+          "value": "{{RDS_ENDPOINT}}"
+        },
+        {
+          "name": "RDS_PORT",
+          "value": "{{RDS_PORT}}"
+        },
+        {
+          "name": "RDS_USER",
+          "value": "{{RDS_USER}}"
+        },
+        {
+          "name": "RDS_PASSWORD",
+          "value": "{{RDS_PASSWORD}}"
+        },
+        {
+          "name": "RDS_DB_NAME",
+          "value": "{{RDS_DB_NAME}}"
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/airflow-db-init",
+          "awslogs-region": "{{AWS_REGION}}",
+          "awslogs-stream-prefix": "ecs"
+        }
+      }
+    }
+  ]
+}
